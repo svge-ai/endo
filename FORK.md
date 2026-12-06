@@ -1,0 +1,49 @@
+# This fork
+
+This repository is a fork of [endojs/endo](https://github.com/endojs/endo). It has two long-lived branches:
+
+- `master` mirrors upstream's `master` untouched. It carries no commit of ours and is only ever fast-forwarded from
+  endojs/endo, by `.github/workflows/svge-sync-upstream-main.yml` (daily, or by hand). Upstream's workflows are disabled
+  on this fork; only the sync runs.
+- `svge-main`, the default branch, is upstream's `master` at `28589aefb` plus the change below, as small commits on top.
+  Projects that use this fork pin a commit on `svge-main`.
+
+A change offered upstream goes in a pull request from a topic branch cut from upstream's `master`.
+
+## The change
+
+**feat(ses): a `hostEvaluators` lockdown option.** Before it tames anything, `lockdown()` calls the host's `eval` and
+`Function` to find out whether they work, and `ses` makes one such call when it loads, to reach
+`%AsyncGeneratorFunction%`. Under a Content Security Policy without `'unsafe-eval'`, each of those four calls is refused,
+and the browser builds a violation report for each one. In a Worker that inherits such a policy, the reports cost more
+than the rest of lockdown: in Chromium, lockdown and loading `ses` together took 95 ms under the policy and 34 ms
+without it.
+
+With `lockdown({ evalTaming: 'no-eval', hostEvaluators: 'none' })`:
+
+- lockdown makes none of the calls;
+- the probe for `%AsyncGeneratorFunction%` runs at lockdown rather than at load, and with `'none'` it takes the syntax;
+- the four function constructors are repaired from syntax, so they throw whether or not the host's would have.
+
+Measured in the same Worker under the same policy, the two together took 35 ms. `'none'` needs `evalTaming: 'no-eval'`,
+and lockdown refuses any other `evalTaming` before it changes anything. The default, `'probe'`, behaves as upstream's,
+except that the async generator probe runs at lockdown. The option, its tests and its documentation are in one commit:
+`packages/ses/src/{commons,lockdown,tame-function-constructors,get-anonymous-intrinsics}.js`, `packages/ses/types.d.ts`,
+`packages/ses/test/hostEvaluators-*.test.js`, `docs/lockdown.md` and a changeset.
+
+It hasn't been offered upstream yet.
+
+## Moving to a later upstream point
+
+```sh
+git remote add upstream https://github.com/endojs/endo.git   # once
+git fetch upstream --tags
+git switch svge-main
+git rebase <new upstream commit>
+corepack yarn install --immutable
+cd packages/ses && corepack yarn test && corepack yarn lint && corepack yarn build
+```
+
+A rebase that rewrites `svge-main` tags its old head first (for example `svge-2026-12-06`).
+
+The licence is upstream's (Apache-2.0); each package keeps its own `LICENSE`.
