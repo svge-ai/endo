@@ -55,6 +55,13 @@ commits onto upstream's head, builds, tests and lints ses there, and fails, so t
 results: a rebase to do. It is green when nothing has moved. It holds no token, runs with no permissions and install
 scripts off, and changes nothing.
 
+## What the workflows here may hold
+
+Only our three workflows run on this fork: the sync, the ses release and the upstream ses check. Upstream's own
+workflows are disabled in this repository's Actions settings. This repository holds no secrets, and the release job uses
+no cache. Adding a secret, a cache, or another workflow is something to review first: the build and the upstream check
+run upstream's code, and the release job's token can write.
+
 ## Moving to a later upstream point
 
 ```sh
