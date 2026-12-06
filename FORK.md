@@ -49,7 +49,7 @@ a new one follows a decision to move the pin.
 
 | Release | Built from | sha512 |
 |---|---|---|
-| (none yet) | | |
+| [ses-v2.3.0-svge.f72ea80d9342](https://github.com/svge-ai/endo/releases/tag/ses-v2.3.0-svge.f72ea80d9342) | `f72ea80d93422f01f88860cc374e4aa39e71e366` | `sha512-pncrbwEQ+cCTB1XI6PkYzkiJYZ9QkLRQNw38wKTvqAIWfB7dFvWLc3Lme40Hy32AbqQit0aJORkhXWctP6/gxg==` |
 
 ## Following upstream
 
