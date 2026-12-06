@@ -47,6 +47,14 @@ a new one follows a decision to move the pin.
 |---|---|---|
 | (none yet) | | |
 
+## Following upstream
+
+`.github/workflows/svge-upstream-ses.yml` runs every Monday (or by hand). When upstream's `master` has changed
+`packages/ses`, or the three packages it depends on, since the commit `svge-main` sits on, it replays `svge-main`'s
+commits onto upstream's head, builds, tests and lints ses there, and fails, so the run is red with the commits and the
+results: a rebase to do. It is green when nothing has moved. It holds no token, runs with no permissions and install
+scripts off, and changes nothing.
+
 ## Moving to a later upstream point
 
 ```sh

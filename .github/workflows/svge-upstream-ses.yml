@@ -1,0 +1,113 @@
+# SVGE-only workflow. Keep this file on svge-main.
+# Weekly, it asks whether upstream's master has changed packages/ses, or the
+# three packages ses depends on, since the upstream commit svge-main sits on.
+# When it has, it replays svge-main's own commits onto upstream's head and
+# builds, tests and lints ses there, then fails, so the run shows red with the
+# commits and the results: a rebase of svge-main to do. Green when nothing
+# moved. It changes no branch, pushes nothing, makes no release and holds no
+# token: everything it reads is public, and the build runs with no
+# permissions and install scripts off.
+
+name: Upstream ses check
+
+on:
+  schedule:
+    # 06:23 UTC on Mondays.
+    - cron: "23 6 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: svge-upstream-ses
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Replay svge-main on upstream's head
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions: {}
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+      # ses's build and tests need no install scripts.
+      YARN_ENABLE_SCRIPTS: "false"
+      GIT_TERMINAL_PROMPT: "0"
+      GIT_CONFIG_NOSYSTEM: "1"
+    steps:
+      - name: Refuse any repository or ref other than expected
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REPOSITORY" != "svge-ai/endo" ] || [ "$GITHUB_REF" != "refs/heads/svge-main" ]; then
+            echo "::error::Refusing to run from ${GITHUB_REPOSITORY} ${GITHUB_REF}. This workflow runs from refs/heads/svge-main only."
+            exit 1
+          fi
+
+      - name: Has upstream changed ses since svge-main's base?
+        id: upstream
+        run: |
+          set -euo pipefail
+          if [ -z "${GITHUB_WORKSPACE}" ] || [ "${GITHUB_WORKSPACE}" = "/" ]; then
+            echo "::error::Refusing to initialize ${GITHUB_WORKSPACE:-<empty>}"
+            exit 1
+          fi
+          cd "${GITHUB_WORKSPACE}"
+          rm -rf .git
+          git init --quiet .
+          git remote add origin https://github.com/svge-ai/endo.git
+          git remote add upstream https://github.com/endojs/endo.git
+          git fetch --quiet --no-tags --filter=blob:none origin refs/heads/svge-main:refs/remotes/origin/svge-main
+          git fetch --quiet --no-tags --filter=blob:none upstream refs/heads/master:refs/remotes/upstream/master
+          base=$(git merge-base refs/remotes/origin/svge-main refs/remotes/upstream/master)
+          head=$(git rev-parse refs/remotes/upstream/master)
+          echo "svge-main's base ${base}, upstream master ${head}"
+          git log --format='  %h %s' "${base}..${head}" -- packages/ses packages/env-options packages/cache-map packages/immutable-arraybuffer \
+            > "$RUNNER_TEMP/commits.txt"
+          {
+            echo "base=$base"
+            echo "head=$head"
+          } >> "$GITHUB_OUTPUT"
+          if [ -s "$RUNNER_TEMP/commits.txt" ]; then
+            echo "Upstream changed ses or its dependencies since the base:"
+            cat "$RUNNER_TEMP/commits.txt"
+            echo "moved=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Nothing in ses or its dependencies has changed upstream since the base."
+            echo "moved=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Replay svge-main's commits onto upstream's head
+        if: steps.upstream.outputs.moved == 'true'
+        id: replay
+        continue-on-error: true
+        env:
+          BASE: ${{ steps.upstream.outputs.base }}
+          HEAD: ${{ steps.upstream.outputs.head }}
+        run: |
+          set -euo pipefail
+          git checkout --quiet --detach refs/remotes/origin/svge-main
+          git -c user.name=ci -c user.email=ci@localhost rebase --onto "$HEAD" "$BASE"
+          git log --oneline "${HEAD}..HEAD"
+
+      - name: Build, test and lint ses there
+        if: steps.upstream.outputs.moved == 'true' && steps.replay.outcome == 'success'
+        id: build
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          corepack yarn install --immutable
+          cd packages/ses
+          corepack yarn build
+          corepack yarn test
+          corepack yarn lint
+
+      - name: A rebase to do
+        if: steps.upstream.outputs.moved == 'true'
+        env:
+          REPLAY: ${{ steps.replay.outcome }}
+          BUILD: ${{ steps.build.outcome }}
+        run: |
+          cat "$RUNNER_TEMP/commits.txt"
+          echo "svge-main's commits onto upstream's head: ${REPLAY}. ses's build, tests and lint there: ${BUILD}."
+          echo "::error::Upstream changed ses since svge-main's base; rebase svge-main (FORK.md, \"Moving to a later upstream point\")."
+          exit 1
