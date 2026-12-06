@@ -3,6 +3,12 @@
 # attaches the packed tarball to a GitHub release, so a project can depend on
 # the tarball's URL with its sha512 in a lockfile. Run by hand only: a new
 # release is a decision, never a side effect of the upstream sync.
+#
+# Two jobs. `build` runs the monorepo's install, build and tests with no
+# permissions at all and install scripts off, and uploads the tarball.
+# `release` runs nothing from the repository: it fetches that artifact,
+# checks the tarball's name, version and digests itself, and only then uses
+# the token that can write.
 
 name: Release ses
 
@@ -19,20 +25,22 @@ on:
         type: boolean
         default: false
 
-# contents: write creates the release and its tag. No pull-request, secret or
-# id-token access.
-permissions:
-  contents: write
+permissions: {}
 
 concurrency:
   group: svge-release-ses
   cancel-in-progress: false
 
 jobs:
-  release:
-    name: Build, test and release ses
+  build:
+    name: Build, test and pack ses
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions: {}
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+      # ses's build and tests need no install scripts.
+      YARN_ENABLE_SCRIPTS: "false"
     steps:
       - name: Refuse any repository, ref or sha other than expected
         env:
@@ -77,8 +85,6 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SHA"
 
       - name: Install
-        env:
-          COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
         run: |
           set -euo pipefail
           node --version
@@ -87,8 +93,6 @@ jobs:
 
       - name: Build and test ses
         working-directory: packages/ses
-        env:
-          COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
         run: |
           set -euo pipefail
           corepack yarn build
@@ -100,7 +104,6 @@ jobs:
         working-directory: packages/ses
         env:
           SHA: ${{ github.event.inputs.sha }}
-          COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
         run: |
           set -euo pipefail
           base="$(node -p "require('./package.json').version")"
@@ -110,25 +113,73 @@ jobs:
           corepack yarn pack --out "$out"
           integrity="sha512-$(openssl dgst -sha512 -binary "$out" | base64 -w0)"
           sha256="$(sha256sum "$out" | cut -d' ' -f1)"
-          printf '%s  %s\n' "$sha256" "$(basename "$out")" > "${RUNNER_TEMP}/SHA256SUMS"
-          printf '%s\n' "$integrity" > "${RUNNER_TEMP}/INTEGRITY"
-          {
-            echo "version=$version"
-            echo "file=$out"
-            echo "integrity=$integrity"
-            echo "sha256=$sha256"
-          } >> "$GITHUB_OUTPUT"
-          echo "Packed $(basename "$out"): $integrity"
+          mkdir -p "${RUNNER_TEMP}/release"
+          mv "$out" "${RUNNER_TEMP}/release/"
+          echo "Packed $(basename "$out"): $integrity, sha256 $sha256"
 
-      - name: Create the release
-        if: github.event.inputs.dry_run != 'true'
+      - uses: svge-ai/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ses-release
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: Release ses
+    needs: build
+    if: github.event.inputs.dry_run != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # contents: write creates the release and its tag; actions: read fetches
+    # the build's artifact. No pull-request, secret or id-token access.
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Fetch the build's tarball and check it
+        id: check
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ github.event.inputs.sha }}
-          VERSION: ${{ steps.pack.outputs.version }}
-          FILE: ${{ steps.pack.outputs.file }}
-          INTEGRITY: ${{ steps.pack.outputs.integrity }}
-          SHA256: ${{ steps.pack.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REPOSITORY" != "svge-ai/endo" ] || [ "$GITHUB_REF" != "refs/heads/svge-main" ] || [[ ! "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Refusing to release from ${GITHUB_REPOSITORY} ${GITHUB_REF} at ${SHA}"
+            exit 1
+          fi
+          cd "$RUNNER_TEMP"
+          id=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts" \
+            | jq -r '.artifacts[] | select(.name == "ses-release") | .id')
+          [[ "$id" =~ ^[0-9]+$ ]] || { echo "::error::No ses-release artifact in this run"; exit 1; }
+          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -o artifact.zip "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip"
+          mkdir out && unzip -q artifact.zip -d out
+          files=(out/*)
+          [ "${#files[@]}" -eq 1 ] || { echo "::error::Expected one tarball, found ${#files[@]} files"; exit 1; }
+          file="${files[0]}"
+          [[ "$(basename "$file")" =~ ^ses-[0-9]+\.[0-9]+\.[0-9]+-svge\.${SHA:0:12}\.tgz$ ]] || { echo "::error::Unexpected file $(basename "$file")"; exit 1; }
+          meta=$(tar -xzOf "$file" package/package.json)
+          name=$(jq -r .name <<< "$meta"); version=$(jq -r .version <<< "$meta")
+          [ "$name" = "ses" ] || { echo "::error::The tarball's package is ${name}, not ses"; exit 1; }
+          [ "$(basename "$file")" = "ses-${version}.tgz" ] || { echo "::error::The tarball's version ${version} does not match its name"; exit 1; }
+          integrity="sha512-$(openssl dgst -sha512 -binary "$file" | base64 -w0)"
+          sha256="$(sha256sum "$file" | cut -d' ' -f1)"
+          printf '%s  %s\n' "$sha256" "$(basename "$file")" > SHA256SUMS
+          printf '%s\n' "$integrity" > INTEGRITY
+          {
+            echo "version=$version"
+            echo "file=$RUNNER_TEMP/$file"
+            echo "integrity=$integrity"
+            echo "sha256=$sha256"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.inputs.sha }}
+          VERSION: ${{ steps.check.outputs.version }}
+          FILE: ${{ steps.check.outputs.file }}
+          INTEGRITY: ${{ steps.check.outputs.integrity }}
+          SHA256: ${{ steps.check.outputs.sha256 }}
         run: |
           set -euo pipefail
           tag="ses-v${VERSION}"

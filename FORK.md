@@ -38,6 +38,8 @@ It hasn't been offered upstream yet.
 `.github/workflows/svge-release-ses.yml`, run by hand with a full commit sha on `svge-main`, builds `packages/ses` at that
 sha, runs its tests and lint, and attaches the packed tarball (`yarn pack`, version `<upstream version>-svge.<sha12>`)
 to a release tagged `ses-v<that version>`, with its sha512 (npm's integrity) and sha256. A release is never replaced.
+The build runs in a job with no permissions and install scripts off; a second job, which runs nothing from the
+repository, checks the tarball's name, version and digests and only then creates the release.
 A project depends on the tarball's URL and records its sha512 in its lockfile. The upstream sync never makes a release:
 a new one follows a decision to move the pin.
 
