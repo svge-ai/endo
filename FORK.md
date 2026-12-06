@@ -33,6 +33,18 @@ except that the async generator probe runs at lockdown. The option, its tests an
 
 It hasn't been offered upstream yet.
 
+## Releases of ses
+
+`.github/workflows/svge-release-ses.yml`, run by hand with a full commit sha on `svge-main`, builds `packages/ses` at that
+sha, runs its tests and lint, and attaches the packed tarball (`yarn pack`, version `<upstream version>-svge.<sha12>`)
+to a release tagged `ses-v<that version>`, with its sha512 (npm's integrity) and sha256. A release is never replaced.
+A project depends on the tarball's URL and records its sha512 in its lockfile. The upstream sync never makes a release:
+a new one follows a decision to move the pin.
+
+| Release | Built from | sha512 |
+|---|---|---|
+| (none yet) | | |
+
 ## Moving to a later upstream point
 
 ```sh
