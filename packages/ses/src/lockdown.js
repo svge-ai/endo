@@ -247,6 +247,9 @@ export const repairIntrinsics = (options = {}) => {
     urlBlobTaming = /** @type {'retain' | 'remove'} */ (
       getenv('LOCKDOWN_URL_BLOB_TAMING', 'retain', ['remove'])
     ),
+    hostEvaluators = /** @type {'probe' | 'none'} */ (
+      getenv('LOCKDOWN_HOST_EVALUATORS', 'probe', ['none'])
+    ),
     dateTaming, // deprecated
     mathTaming, // deprecated
     ...extraOptions
@@ -257,6 +260,16 @@ export const repairIntrinsics = (options = {}) => {
   const extraOptionsNames = ownKeys(extraOptions);
   extraOptionsNames.length === 0 ||
     Fail`lockdown(): non supported option ${q(extraOptionsNames)}`;
+
+  // `hostEvaluators: 'none'` says the host refuses to evaluate strings (for
+  // example, a Content Security Policy without 'unsafe-eval'). Only
+  // `'no-eval'` makes sense with it, since SES itself then never needs a host
+  // evaluator. Checked before anything is changed, so a refused call leaves
+  // lockdown still to be done.
+  hostEvaluators === 'none' &&
+    evalTaming !== 'no-eval' &&
+    evalTaming !== 'noEval' &&
+    Fail`lockdown(): hostEvaluators 'none' needs evalTaming 'no-eval', not ${q(evalTaming)}`;
 
   const reporter = chooseReporter(reporting);
   const { warn } = reporter;
@@ -284,8 +297,18 @@ export const repairIntrinsics = (options = {}) => {
   // trace retained:
   priorRepairIntrinsics.stack;
 
+  // With `hostEvaluators: 'none'` the caller vouches that the host refuses to
+  // evaluate strings (and evalTaming is 'no-eval', checked above), so lockdown
+  // does not ask: under a Content Security Policy each refused probe is also a
+  // reported violation.
   const { functionAllowed, evalAllowed, directEvalAllowed } =
-    probeHostEvaluators();
+    hostEvaluators === 'none'
+      ? {
+          functionAllowed: false,
+          evalAllowed: false,
+          directEvalAllowed: undefined,
+        }
+      : probeHostEvaluators();
 
   if (
     directEvalAllowed === false &&
@@ -354,7 +377,7 @@ export const repairIntrinsics = (options = {}) => {
   const tamedHarden = tameHarden(safeHarden, __hardenTaming__);
   addIntrinsics({ harden: tamedHarden });
 
-  addIntrinsics(tameFunctionConstructors());
+  addIntrinsics(tameFunctionConstructors(hostEvaluators));
 
   addIntrinsics(tameDateConstructor());
   addIntrinsics(tameErrorConstructor(errorTaming, stackFiltering));
@@ -367,7 +390,7 @@ export const repairIntrinsics = (options = {}) => {
   addIntrinsics(shimArrayBufferTransfer());
   addIntrinsics(tameModuleSource());
 
-  addIntrinsics(getAnonymousIntrinsics());
+  addIntrinsics(getAnonymousIntrinsics(hostEvaluators));
 
   completePrototypes();
 

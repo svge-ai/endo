@@ -15,7 +15,7 @@ import {
   regexpPrototype,
   globalThis,
   assign,
-  AsyncGeneratorFunctionInstance,
+  getAsyncGeneratorFunctionInstance,
 } from './commons.js';
 import { InertCompartment } from './compartment.js';
 
@@ -41,9 +41,13 @@ function makeArguments() {
  * Get the intrinsics not otherwise reachable by named own property
  * traversal from the global object.
  *
+ * @param {'probe' | 'none'} [hostEvaluators] see lockdown's option of the same
+ * name
  * @returns {object}
  */
-export const getAnonymousIntrinsics = () => {
+export const getAnonymousIntrinsics = (hostEvaluators = 'probe') => {
+  const AsyncGeneratorFunctionInstance =
+    getAsyncGeneratorFunctionInstance(hostEvaluators);
   const InertFunction = FERAL_FUNCTION.prototype.constructor;
 
   // 9.2.4.1 %ThrowTypeError%

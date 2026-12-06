@@ -50,6 +50,16 @@ export interface RepairOptions {
     | 'safeEval'
     | 'unsafeEval'
     | 'noEval';
+  /**
+   * probe (default): lockdown asks whether the host's `eval` and `Function`
+   * work, by calling them.
+   *
+   * none: the caller vouches that the host refuses to evaluate strings (for
+   * example, a Content Security Policy without 'unsafe-eval'), so lockdown
+   * does not call them, and repairs the function constructors from syntax.
+   * Needs `evalTaming: 'no-eval'`.
+   */
+  hostEvaluators?: 'probe' | 'none';
   stackFiltering?: 'concise' | 'omit-frames' | 'shorten-paths' | 'verbose';
   overrideTaming?: 'moderate' | 'min' | 'severe';
   overrideDebug?: Array<string>;

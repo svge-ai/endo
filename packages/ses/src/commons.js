@@ -498,7 +498,18 @@ export const FERAL_STACK_GETTER = feralStackGetter;
  */
 export const FERAL_STACK_SETTER = feralStackSetter;
 
-const getAsyncGeneratorFunctionInstance = () => {
+/**
+ * @param {'probe' | 'none'} hostEvaluators
+ */
+const makeAsyncGeneratorFunctionInstance = hostEvaluators => {
+  if (hostEvaluators === 'none') {
+    // The host is known to refuse evaluating strings, so asking it through
+    // `new Function` would only be refused, and under a Content Security
+    // Policy each refusal is also reported. Take the syntax directly, as the
+    // `EvalError` case below does.
+    // eslint-disable-next-line no-empty-function
+    return async function* AsyncGeneratorFunctionInstance() {};
+  }
   // Test for async generator function syntax support.
   try {
     // Wrapping one in an new Function lets the `hermesc` binary file
@@ -530,11 +541,25 @@ const getAsyncGeneratorFunctionInstance = () => {
   }
 };
 
+let asyncGeneratorFunctionInstance;
+let asyncGeneratorFunctionInstanceKnown = false;
+
 /**
- * If the platform supports async generator functions, this will be an
- * async generator function instance. Otherwise, it will be `undefined`.
+ * If the platform supports async generator functions, an async generator
+ * function instance. Otherwise, `undefined`.
  *
- * @type {AsyncGeneratorFunction | undefined}
+ * Made on first use, at lockdown, rather than when this module loads, so that
+ * lockdown's `hostEvaluators` option can say not to probe the host's
+ * evaluators for it.
+ *
+ * @param {'probe' | 'none'} [hostEvaluators]
+ * @returns {AsyncGeneratorFunction | undefined}
  */
-export const AsyncGeneratorFunctionInstance =
-  getAsyncGeneratorFunctionInstance();
+export const getAsyncGeneratorFunctionInstance = (hostEvaluators = 'probe') => {
+  if (!asyncGeneratorFunctionInstanceKnown) {
+    asyncGeneratorFunctionInstance =
+      makeAsyncGeneratorFunctionInstance(hostEvaluators);
+    asyncGeneratorFunctionInstanceKnown = true;
+  }
+  return asyncGeneratorFunctionInstance;
+};

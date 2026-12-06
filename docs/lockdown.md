@@ -39,6 +39,7 @@ Each option is explained in its own section below.
 | `reporting`                      | `'platform'`     | `'console'` `'none'`                   | where to report warnings ([details](#reporting-options))
 | `unhandledRejectionTrapping`     | `'report'`       | `'none'`                               | handling of finalized unhandled rejections ([details](#unhandledrejectiontrapping-options)) |
 | `evalTaming`                     | `'safe-eval'`    | `'unsafe-eval'` `'no-eval'`            | `eval` and `Function` of the start compartment ([details](#evaltaming-options)) |
+| `hostEvaluators`                 | `'probe'`        | `'none'`                               | whether lockdown calls the host's `eval` and `Function` to see if they work ([details](#hostevaluators-options)) |
 | `stackFiltering`                 | `'concise'`      | `'omit-frames'` `'shorten-paths'` `'verbose'`  | deep stacks signal/noise   ([details](#stackfiltering-options)) |
 | `overrideTaming`                 | `'moderate'`     | `'min'` or `'severe'`                  | override mistake antidote  ([details](#overridetaming-options)) |
 | `overrideDebug`                  | `[]`             | array of property names                | detect override mistake    ([details](#overridedebug-options)) |
@@ -61,6 +62,7 @@ for threading environment variables into a JavaScript program.
 | `reporting`                      | `LOCKDOWN_REPORTING`                         |                       |
 | `unhandledRejectionTrapping`     | `LOCKDOWN_UNHANDLED_REJECTION_TRAPPING`      |                       |
 | `evalTaming`                     | `LOCKDOWN_EVAL_TAMING`                       |                       |
+| `hostEvaluators`                 | `LOCKDOWN_HOST_EVALUATORS`                   |                       |
 | `stackFiltering`                 | `LOCKDOWN_STACK_FILTERING`                   |                       |
 | `overrideTaming`                 | `LOCKDOWN_OVERRIDE_TAMING`                   |                       |
 | `overrideDebug`                  | `LOCKDOWN_OVERRIDE_DEBUG`                    | comma separated names |
@@ -770,6 +772,46 @@ If `lockdown` does not receive an `evalTaming` option, it will respect
 LOCKDOWN_EVAL_TAMING=safe-eval
 LOCKDOWN_EVAL_TAMING=no-eval
 LOCKDOWN_EVAL_TAMING=unsafe-eval
+```
+
+## `hostEvaluators` Options
+
+**Background**: Before it tames anything, `lockdown` finds out whether the
+host's evaluators work by calling them: `Function('return true')`, `eval('true')`,
+`Function.prototype.constructor('return 1')`, and `new Function(...)` to reach
+`%AsyncGeneratorFunction%`. Each call is caught, and lockdown takes the branch
+that fits. Under a Content Security Policy without `'unsafe-eval'`, though, the
+browser also reports each refusal as a violation: a `securitypolicyviolation`
+event, console messages and, if the policy asks for it, a report. In a Worker
+that inherits a strict policy, building those reports can cost more than the
+rest of lockdown.
+
+The `'none'` option says that the host refuses to evaluate strings, so lockdown
+does not ask:
+
+- it skips the probes, as though each had thrown;
+- it takes `%AsyncGeneratorFunction%` from syntax;
+- it repairs `%InertFunction%`, `%InertGeneratorFunction%`, `%InertAsyncFunction%`
+  and `%InertAsyncGeneratorFunction%` from syntax, so that their constructors
+  throw. The default leaves them alone when the Function constructor already
+  throws, so with `'none'` the repair happens even if the caller is wrong about
+  the host.
+
+It needs `evalTaming: 'no-eval'`, since SES itself never uses a host evaluator
+then, and lockdown fails with any other `evalTaming`.
+
+```js
+lockdown(); // hostEvaluators defaults to 'probe'
+// or
+lockdown({ evalTaming: 'no-eval', hostEvaluators: 'none' });
+```
+
+If `lockdown` does not receive a `hostEvaluators` option, it will respect
+`process.env.LOCKDOWN_HOST_EVALUATORS`.
+
+```console
+LOCKDOWN_HOST_EVALUATORS=probe
+LOCKDOWN_HOST_EVALUATORS=none
 ```
 
 ## `stackFiltering` Options

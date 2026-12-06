@@ -6,7 +6,7 @@ import {
   getPrototypeOf,
   setPrototypeOf,
   freeze,
-  AsyncGeneratorFunctionInstance,
+  getAsyncGeneratorFunctionInstance,
 } from './commons.js';
 
 // This module replaces the original `Function` constructor, and the original
@@ -39,21 +39,11 @@ import {
 // https://github.com/google/caja/blob/master/src/com/google/caja/ses/repairES5.js
 
 /**
- * tameFunctionConstructors()
- * This block replaces the original Function constructor, and the original
- * %GeneratorFunction% %AsyncFunction% and %AsyncGeneratorFunction%, with
- * safe replacements that throw if invoked.
+ * @param {'probe' | 'none'} hostEvaluators
+ * @param {boolean} fromSyntax take each instance from syntax, not from
+ * evaluating its declaration
  */
-export default function tameFunctionConstructors() {
-  try {
-    // Verify that the method is not callable.
-    // eslint-disable-next-line @endo/no-polymorphic-call
-    FERAL_FUNCTION.prototype.constructor('return 1');
-  } catch (_err) {
-    // Throws, no need to patch.
-    return freeze({});
-  }
-
+function repairAll(hostEvaluators, fromSyntax) {
   const newIntrinsics = {};
 
   /*
@@ -65,11 +55,13 @@ export default function tameFunctionConstructors() {
    * 5. Replace tamed constructor prototype property with the original one
    * 6. Replace its [[Prototype]] slot with the tamed constructor of Function
    */
-  function repairFunction(name, intrinsicName, declaration) {
+  function repairFunction(name, intrinsicName, declaration, makeInstance) {
     let FunctionInstance;
     try {
-      // eslint-disable-next-line no-eval, no-restricted-globals
-      FunctionInstance = (0, eval)(declaration);
+      FunctionInstance = fromSyntax
+        ? makeInstance()
+        : // eslint-disable-next-line no-eval, no-restricted-globals
+          (0, eval)(declaration);
     } catch (e) {
       if (e instanceof SyntaxError) {
         // Prevent failure on platforms where async and/or generators
@@ -78,6 +70,9 @@ export default function tameFunctionConstructors() {
       }
       // Re-throw
       throw e;
+    }
+    if (FunctionInstance === undefined) {
+      return;
     }
     const FunctionPrototype = getPrototypeOf(FunctionInstance);
 
@@ -116,25 +111,66 @@ export default function tameFunctionConstructors() {
   // first since the other repaired constructors need to inherit from the
   // tamed Function function constructor.
 
-  repairFunction('Function', '%InertFunction%', '(function(){})');
+  repairFunction(
+    'Function',
+    '%InertFunction%',
+    '(function(){})',
+    // eslint-disable-next-line func-names
+    () => function () {},
+  );
   repairFunction(
     'GeneratorFunction',
     '%InertGeneratorFunction%',
     '(function*(){})',
+    // eslint-disable-next-line no-empty-function, func-names
+    () => function* () {},
   );
   repairFunction(
     'AsyncFunction',
     '%InertAsyncFunction%',
     '(async function(){})',
+    // eslint-disable-next-line no-empty-function, func-names
+    () => async function () {},
   );
 
-  if (AsyncGeneratorFunctionInstance !== undefined) {
+  if (getAsyncGeneratorFunctionInstance(hostEvaluators) !== undefined) {
     repairFunction(
       'AsyncGeneratorFunction',
       '%InertAsyncGeneratorFunction%',
       '(async function*(){})',
+      () => getAsyncGeneratorFunctionInstance(hostEvaluators),
     );
   }
 
   return newIntrinsics;
+}
+
+/**
+ * tameFunctionConstructors()
+ * This block replaces the original Function constructor, and the original
+ * %GeneratorFunction% %AsyncFunction% and %AsyncGeneratorFunction%, with
+ * safe replacements that throw if invoked.
+ *
+ * With `hostEvaluators` `'none'`, the host is known to refuse evaluating
+ * strings, so this neither asks whether the Function constructor works nor
+ * evaluates the declarations: it takes each function instance from syntax
+ * and repairs all four. The repair is the same whether or not the
+ * constructors would have thrown, so a wrong `'none'` cannot leave a working
+ * constructor reachable.
+ *
+ * @param {'probe' | 'none'} [hostEvaluators]
+ */
+export default function tameFunctionConstructors(hostEvaluators = 'probe') {
+  if (hostEvaluators === 'none') {
+    return repairAll(hostEvaluators, true);
+  }
+  try {
+    // Verify that the method is not callable.
+    // eslint-disable-next-line @endo/no-polymorphic-call
+    FERAL_FUNCTION.prototype.constructor('return 1');
+  } catch (_err) {
+    // Throws, no need to patch.
+    return freeze({});
+  }
+  return repairAll(hostEvaluators, false);
 }
