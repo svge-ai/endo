@@ -16,7 +16,7 @@ on:
   workflow_dispatch:
     inputs:
       sha:
-        description: "Full 40-character commit sha on svge-main to build"
+        description: "Full 40-character commit sha on svge-main to build (in practice svge-main's head)"
         required: true
         type: string
       dry_run:
@@ -80,6 +80,13 @@ jobs:
           git fetch --no-tags --filter=blob:none origin refs/heads/svge-main:refs/remotes/origin/svge-main
           if ! git merge-base --is-ancestor "$SHA" refs/remotes/origin/svge-main; then
             echo "::error::${SHA} is not on svge-main"
+            exit 1
+          fi
+          # GitHub refuses a release (403 from GITHUB_TOKEN) whose target adds or changes anything under
+          # .github/workflows/ relative to the default branch: that would need a workflows permission this token never
+          # has. So the sha's workflows must be svge-main's own, which in practice means svge-main's head.
+          if ! git diff --quiet "$SHA" refs/remotes/origin/svge-main -- .github/workflows; then
+            echo "::error::${SHA}'s .github/workflows differs from svge-main's, so GitHub would refuse the release; use svge-main's head"
             exit 1
           fi
           git checkout --quiet --detach "$SHA"
@@ -184,8 +191,13 @@ jobs:
         run: |
           set -euo pipefail
           tag="ses-v${VERSION}"
-          if gh release view "$tag" --repo svge-ai/endo >/dev/null 2>&1; then
+          # Only a 404 means the tag is free; a release found stops the run, and so does any other answer (a 403, a
+          # network error), which says nothing either way.
+          if out=$(gh api "repos/svge-ai/endo/releases/tags/${tag}" 2>&1); then
             echo "::error::Release ${tag} already exists. A release is never replaced."
+            exit 1
+          elif ! grep -q '(HTTP 404)' <<< "$out"; then
+            echo "::error::Could not tell whether release ${tag} exists: ${out}"
             exit 1
           fi
           notes="$(printf 'packages/ses built from svge-main at %s.\n\n- file: %s\n- sha512 (npm integrity): %s\n- sha256: %s\n\nBuilt, tested (yarn test, yarn lint) and packed (yarn pack) by .github/workflows/svge-ses-release.yml.\n' "$SHA" "$(basename "$FILE")" "$INTEGRITY" "$SHA256")"

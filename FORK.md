@@ -35,7 +35,9 @@ It hasn't been offered upstream yet.
 
 ## Releases of ses
 
-`.github/workflows/svge-ses-release.yml`, run by hand with a full commit sha on `svge-main`, builds `packages/ses` at that
+`.github/workflows/svge-ses-release.yml`, run by hand with a full commit sha on `svge-main` whose workflows are
+`svge-main`'s own (in practice its head: GitHub refuses a release whose target changes a workflow file relative to the
+default branch, unless the token may edit workflows, which a workflow's own token never may), builds `packages/ses` at that
 sha, runs its tests and lint, and attaches the packed tarball (`yarn pack`, version `<upstream version>-svge.<sha12>`)
 to a release tagged `ses-v<that version>`, with its sha512 (npm's integrity) and sha256. A release is never replaced.
 The build runs in a job with no permissions and install scripts off; a second job, which runs nothing from the
