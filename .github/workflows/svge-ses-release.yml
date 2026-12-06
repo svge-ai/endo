@@ -28,7 +28,8 @@ on:
 permissions: {}
 
 concurrency:
-  group: svge-release-ses
+  # Not the first version's group, which its stuck run still holds.
+  group: svge-ses-release
   cancel-in-progress: false
 
 jobs:
@@ -187,7 +188,7 @@ jobs:
             echo "::error::Release ${tag} already exists. A release is never replaced."
             exit 1
           fi
-          notes="$(printf 'packages/ses built from svge-main at %s.\n\n- file: %s\n- sha512 (npm integrity): %s\n- sha256: %s\n\nBuilt, tested (yarn test, yarn lint) and packed (yarn pack) by .github/workflows/svge-release-ses.yml.\n' "$SHA" "$(basename "$FILE")" "$INTEGRITY" "$SHA256")"
+          notes="$(printf 'packages/ses built from svge-main at %s.\n\n- file: %s\n- sha512 (npm integrity): %s\n- sha256: %s\n\nBuilt, tested (yarn test, yarn lint) and packed (yarn pack) by .github/workflows/svge-ses-release.yml.\n' "$SHA" "$(basename "$FILE")" "$INTEGRITY" "$SHA256")"
           gh release create "$tag" --repo svge-ai/endo --target "$SHA" --title "ses ${VERSION}" --notes "$notes" \
             "$FILE" "${RUNNER_TEMP}/SHA256SUMS" "${RUNNER_TEMP}/INTEGRITY"
           echo "Released ${tag}: https://github.com/svge-ai/endo/releases/download/${tag}/$(basename "$FILE")"
